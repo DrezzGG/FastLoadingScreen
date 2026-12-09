@@ -2,83 +2,6 @@
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 
-#include <cstdint>
-#include <cstdio>
-
-static bool gPatchApplied = false;
-
-static void WriteLog(const char* message,
-                     unsigned int a = 0,
-                     unsigned int b = 0,
-                     unsigned int c = 0)
-{
-    FILE* f = fopen(
-        "/storage/emulated/0/Android_unprotected/FastLoadingScreen.txt",
-        "a"
-    );
-
-    if (!f) return;
-
-    fprintf(f, message, a, b, c);
-    fputc('\n', f);
-    fclose(f);
-}
-
-MYMOD(
-    net.drezz.fastloadingscreen,
-    FastLoadingScreen,
-    0.3.0,
-    DrezzGG
-)
-
-ON_MOD_LOAD()
-{
-    logger->SetTag("FastLoadingScreen");
-
-    if (gPatchApplied)
-        return;
-
-    uintptr_t game = aml->GetLib("libGTASA.so");
-
-    if (!game)
-    {
-        WriteLog("ERROR: libGTASA.so not found");
-        return;
-    }
-
-    const uint32_t signature =
-        *reinterpret_cast<uint32_t*>(game + 0x202020);
-
-    if (signature != 0xE8BDB001)
-    {
-        WriteLog(
-            "ERROR: unsupported game signature: 0x%08X",
-            signature
-        );
-        return;
-    }
-
-    constexpr uint8_t targetIterations = 40;
-
-    uintptr_t patchA = game + 0x2D4662;
-    uintptr_t patchB = game + 0x2D466E;
-
-    uint8_t oldA = *reinterpret_cast<uint8_t*>(patchA);
-    uint8_t oldB = *reinterpret_cast<uint8_t*>(patchB);
-
-    WriteLog(
-        "Before patch: byteA=%u byteB=%u",
-        oldA,
-        oldB
-    );
-
-    aml->Write8(patchA, targetIterations);
-    aml->Write8(patchB, targetIterations);
-
-
-#include <mod/amlmod.h>
-#include <mod/logger.h>
-
 #include <cstdio>
 #include <cstdint>
 #include <ctime>
@@ -199,15 +122,3 @@ ON_MOD_LOAD()
     WriteLog("SUCCESS: CStreaming::Load profiler hook installed");
     logger->Info("FastLoadingScreen v0.2.1 profiler active");
 }
-
-uct timespec start{}, end{};
-
-    clock_gettime(CLOCK_MONOTONIC, &start);
-
-    bool result = originalLoad();
-
-    clock_gettime(CLOCK_MONOTONIC, &end);
-
-    unsigned long long elapsed =
-        (end.tv_sec - start.tv_sec) * 1000000ULL +
-        (end.tv_nsec - start.tv_nsec) / 1000ULL;
