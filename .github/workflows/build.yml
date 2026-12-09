@@ -1,0 +1,44 @@
+name: Build FastLoadingScreen32
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: true
+
+      - name: Fetch AML SDK
+        run: |
+          mkdir -p .deps
+          git clone --depth 1 https://github.com/AndroidModLoader/aml-psdk.git .deps/aml-psdk
+          git clone --depth 1 https://github.com/RusJJ/AndroidModLoader.git .deps/AndroidModLoader
+          cp -R .deps/AndroidModLoader/template_of_mod/mod ./mod
+
+      - name: Build
+        run: |
+          ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk
+
+      - name: Verify ARM32 library
+        run: test -s libs/armeabi-v7a/libFastLoadingScreen32.so
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FastLoadingScreen-ARM32
+          path: libs/armeabi-v7a/libFastLoadingScreen32.so
