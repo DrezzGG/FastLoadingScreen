@@ -2,6 +2,106 @@
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 
+#include <cstdint>
+#include <cstdio>
+
+static bool gPatchApplied = false;
+
+static void WriteLog(const char* message,
+                     unsigned int a = 0,
+                     unsigned int b = 0,
+                     unsigned int c = 0)
+{
+    FILE* f = fopen(
+        "/storage/emulated/0/Android_unprotected/FastLoadingScreen.txt",
+        "a"
+    );
+
+    if (!f) return;
+
+    fprintf(f, message, a, b, c);
+    fputc('\n', f);
+    fclose(f);
+}
+
+MYMOD(
+    net.drezz.fastloadingscreen,
+    FastLoadingScreen,
+    0.3.0,
+    DrezzGG
+)
+
+ON_MOD_LOAD()
+{
+    logger->SetTag("FastLoadingScreen");
+
+    if (gPatchApplied)
+        return;
+
+    uintptr_t game = aml->GetLib("libGTASA.so");
+
+    if (!game)
+    {
+        WriteLog("ERROR: libGTASA.so not found");
+        return;
+    }
+
+    const uint32_t signature =
+        *reinterpret_cast<uint32_t*>(game + 0x202020);
+
+    if (signature != 0xE8BDB001)
+    {
+        WriteLog(
+            "ERROR: unsupported game signature: 0x%08X",
+            signature
+        );
+        return;
+    }
+
+    constexpr uint8_t targetIterations = 40;
+
+    uintptr_t patchA = game + 0x2D4662;
+    uintptr_t patchB = game + 0x2D466E;
+
+    uint8_t oldA = *reinterpret_cast<uint8_t*>(patchA);
+    uint8_t oldB = *reinterpret_cast<uint8_t*>(patchB);
+
+    WriteLog(
+        "Before patch: byteA=%u byteB=%u",
+        oldA,
+        oldB
+    );
+
+    aml->Write8(patchA, targetIterations);
+    aml->Write8(patchB, targetIterations);
+
+    uint8_t newA = *reinterpret_cast<uint8_t*>(patchA);
+    uint8_t newB = *reinterpret_cast<uint8_t*>(patchB);
+
+    if (newA != targetIterations ||
+        newB != targetIterations)
+    {
+        WriteLog(
+            "ERROR: patch verification failed: %u %u",
+            newA,
+            newB
+        );
+        return;
+    }
+
+    gPatchApplied = true;
+
+    WriteLog(
+        "SUCCESS: LoadAllRequestedModels iterations=%u",
+        newA
+    );
+
+    logger->Info("FastLoadingScreen v0.3.0 applied");
+}
+
+#include <mod/amlmod.h>
+#include <mod/logger.h>
+
 #include <cstdio>
 #include <cstdint>
 #include <time.h>
@@ -43,71 +143,3 @@ static bool Hook_Load()
     unsigned long long elapsed =
         (end.tv_sec - start.tv_sec) * 1000000ULL +
         (end.tv_nsec - start.tv_nsec) / 1000ULL;
-
-    loadCalls++;
-    totalUs += elapsed;
-
-    if (elapsed > maxUs)
-        maxUs = elapsed;
-
-    if (loadCalls % 120 == 0)
-    {
-        WriteLog(
-            "PROFILE Load calls=%llu total_us=%llu max_us=%llu",
-            loadCalls,
-            totalUs,
-            maxUs
-        );
-    }
-
-    return result;
-}
-
-MYMOD(
-    net.drezz.fastloadingscreen,
-    FastLoadingScreen,
-    0.2.0,
-    DrezzGG
-)
-
-ON_MOD_LOAD()
-{
-    logger->SetTag("FastLoadingScreen");
-
-    uintptr_t game = aml->GetLib("libGTASA.so");
-    void* handle = aml->GetLibHandle("libGTASA.so");
-
-    if (!game || !handle)
-    {
-        WriteLog("ERROR: libGTASA.so not found");
-        return;
-    }
-
-    uintptr_t load = aml->GetSym(
-        handle,
-        "_ZN10CStreaming4LoadEv"
-    );
-
-    if (!load)
-    {
-        WriteLog("ERROR: CStreaming::Load not found");
-        return;
-    }
-
-    bool hooked = aml->Hook(
-        (void*)load,
-        (void*)Hook_Load,
-        (void**)&originalLoad
-    );
-
-    if (hooked && originalLoad)
-    {
-        WriteLog("SUCCESS: CStreaming::Load hook installed");
-        logger->Info("Streaming profiler active");
-    }
-    else
-    {
-        WriteLog("ERROR: CStreaming::Load hook failed");
-        logger->Error("Streaming profiler hook failed");
-    }
-}
