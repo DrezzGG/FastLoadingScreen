@@ -2,28 +2,71 @@
 #include <mod/amlmod.h>
 #include <mod/logger.h>
 
-#include <cstdarg>
 #include <cstdio>
+#include <cstdint>
+#include <time.h>
 
-static FILE* gLogFile = nullptr;
+using LoadFn = bool (*)();
 
-static void FileLog(const char* format, ...)
+static LoadFn originalLoad = nullptr;
+static unsigned int loadCalls = 0;
+static unsigned long long totalUs = 0;
+static unsigned long long maxUs = 0;
+
+static void WriteLog(const char* message,
+                     unsigned long long a = 0,
+                     unsigned long long b = 0,
+                     unsigned long long c = 0)
 {
-    if (!gLogFile) return;
+    FILE* f = fopen(
+        "/storage/emulated/0/Android_unprotected/FastLoadingScreen.txt",
+        "a"
+    );
 
-    va_list args;
-    va_start(args, format);
-    vfprintf(gLogFile, format, args);
-    va_end(args);
+    if (!f) return;
 
-    fputc('\n', gLogFile);
-    fflush(gLogFile);
+    fprintf(f, message, a, b, c);
+    fprintf(f, "\n");
+    fclose(f);
+}
+
+static bool Hook_Load()
+{
+    struct timespec start{}, end{};
+
+    clock_gettime(CLOCK_MONOTONIC, &start);
+
+    bool result = originalLoad();
+
+    clock_gettime(CLOCK_MONOTONIC, &end);
+
+    unsigned long long elapsed =
+        (end.tv_sec - start.tv_sec) * 1000000ULL +
+        (end.tv_nsec - start.tv_nsec) / 1000ULL;
+
+    loadCalls++;
+    totalUs += elapsed;
+
+    if (elapsed > maxUs)
+        maxUs = elapsed;
+
+    if (loadCalls % 120 == 0)
+    {
+        WriteLog(
+            "PROFILE Load calls=%llu total_us=%llu max_us=%llu",
+            loadCalls,
+            totalUs,
+            maxUs
+        );
+    }
+
+    return result;
 }
 
 MYMOD(
     net.drezz.fastloadingscreen,
     FastLoadingScreen,
-    0.1.1,
+    0.2.0,
     DrezzGG
 )
 
@@ -31,56 +74,40 @@ ON_MOD_LOAD()
 {
     logger->SetTag("FastLoadingScreen");
 
-    gLogFile = fopen(
-        "/storage/emulated/0/Android_unprotected/FastLoadingScreen.txt",
-        "a"
-    );
-
-    if (gLogFile)
-    {
-        FileLog("================================");
-        FileLog("FastLoadingScreen diagnostic");
-        FileLog("Version: 0.1.1");
-        logger->Info("Diagnostic TXT opened");
-    }
-    else
-    {
-        logger->Error("Cannot create diagnostic TXT");
-    }
-
     uintptr_t game = aml->GetLib("libGTASA.so");
     void* handle = aml->GetLibHandle("libGTASA.so");
 
     if (!game || !handle)
     {
-        logger->Error("libGTASA.so not found");
-        FileLog("ERROR: libGTASA.so not found");
-        if (gLogFile) fclose(gLogFile);
-        gLogFile = nullptr;
+        WriteLog("ERROR: libGTASA.so not found");
         return;
     }
 
-    FileLog("libGTASA.so detected: %p", (void*)game);
+    uintptr_t load = aml->GetSym(
+        handle,
+        "_ZN10CStreaming4LoadEv"
+    );
 
-    uintptr_t load = aml->GetSym(handle, "_ZN10CStreaming4LoadEv");
-    uintptr_t loadAll = aml->GetSym(handle, "_ZN10CStreaming22LoadAllRequestedModelsEb");
-    uintptr_t process = aml->GetSym(handle, "_ZN10CStreaming21ProcessLoadingChannelEi");
-
-    FileLog("CStreaming::Load = %p", (void*)load);
-    FileLog("LoadAllRequestedModels = %p", (void*)loadAll);
-    FileLog("ProcessLoadingChannel = %p", (void*)process);
-
-    FileLog("Load: %s", load ? "FOUND" : "NOT FOUND");
-    FileLog("LoadAllRequestedModels: %s", loadAll ? "FOUND" : "NOT FOUND");
-    FileLog("ProcessLoadingChannel: %s", process ? "FOUND" : "NOT FOUND");
-
-    FileLog("Diagnostic completed");
-
-    logger->Info("Symbol diagnostic completed");
-
-    if (gLogFile)
+    if (!load)
     {
-        fclose(gLogFile);
-        gLogFile = nullptr;
+        WriteLog("ERROR: CStreaming::Load not found");
+        return;
+    }
+
+    bool hooked = aml->Hook(
+        (void*)load,
+        (void*)Hook_Load,
+        (void**)&originalLoad
+    );
+
+    if (hooked && originalLoad)
+    {
+        WriteLog("SUCCESS: CStreaming::Load hook installed");
+        logger->Info("Streaming profiler active");
+    }
+    else
+    {
+        WriteLog("ERROR: CStreaming::Load hook failed");
+        logger->Error("Streaming profiler hook failed");
     }
 }
