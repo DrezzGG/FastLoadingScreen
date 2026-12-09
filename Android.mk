@@ -18,5 +18,4 @@ LOCAL_C_INCLUDES += \
 
 LOCAL_LDLIBS := -llog -ldl -landroid
 
-include $(BUILD_SHARED_L
-IBRARY)
+include $(BUILD_SHARED_LIBRARY)
